@@ -618,9 +618,25 @@ document.addEventListener("DOMContentLoaded", function() {
         if (res.dT && res.dT !== "선택" && res.dT === gv("buff-type") && ok(gv("buff-stat2"))) got.push(gv("buff-stat2"));
         got.sort((a, b) => ORDER[a] - ORDER[b]);
         const buff = got.length ? got.join("") : "버프 없음";
-        return tarScore(res.vval, res.dT, buff);
+        // 디비룡 표시 방식: TAR = 비벨 ÷ 기준값 × 100 (단순 비율)
+        const base = typeof tarBase === "function" ? tarBase(res.dT, buff) : null;
+        return base && res.vval ? res.vval / base * 100 : null;
     }
-    const fmtPct = (v) => (v == null ? "-" : (Math.floor(v * 10) / 10).toFixed(1) + "%");
+    // TAR 기준값 설명 (카드의 TAR 글자에 마우스를 올리거나 길게 누르면 보임)
+    function tarTip(res) {
+        if (typeof tarBase !== "function") return "";
+        const gv = (id) => { const e = document.getElementById(id); return e ? e.value : ""; };
+        const ok = (v) => v === "체" || v === "공" || v === "방";
+        const ORDER = { "체": 0, "공": 1, "방": 2 };
+        const got = [];
+        if (res.dA && res.dA !== "선택" && res.dA === gv("buff-attr") && ok(gv("buff-stat1"))) got.push(gv("buff-stat1"));
+        if (res.dT && res.dT !== "선택" && res.dT === gv("buff-type") && ok(gv("buff-stat2"))) got.push(gv("buff-stat2"));
+        got.sort((a, b) => ORDER[a] - ORDER[b]);
+        const buff = got.length ? got.join("") : "버프 없음";
+        const M = tarBase(res.dT, buff);
+        return M ? `${res.dT}형 · 버프 ${buff} · 기준 ${(M / 1e6).toFixed(1)}M` : "";
+    }
+    const fmtPct = (v) => (v == null ? "-" : v.toFixed(1) + "%");
 
     // ===== 새 디자인(v2) 결과 카드 =====
     function renderV2(results, maxResource, maxResType) {
@@ -710,7 +726,7 @@ document.addEventListener("DOMContentLoaded", function() {
                 <div class="rc-score">
                     <span class="rc-score-label">최종 비벨${maxResTag ? ` <em>${maxResTag}</em>` : ""}</span>
                     <b class="rc-vval">${n(res.vval)}</b>
-                    <span class="rc-eval">TAR ${fmtPct(tarOf(res))}</span>
+                    <span class="rc-eval" title="${tarTip(res)}">TAR ${fmtPct(tarOf(res))} <small>(${tarTip(res)})</small></span>
                     <span class="rc-eval">eval: ${((res.hp || 0) + (res.atk || 0) * 4 + (res.def || 0) * 4).toLocaleString()}</span>
                 </div>
                 ${bp ? `
