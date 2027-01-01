@@ -333,7 +333,8 @@ const MY_ACC_DB = {
     "대뿔(방/공)": { 18: [0,6,12], 19: [0,6,13], 20: [0,6,14] },
     "바뿔(공/체)": { 18: [9,9,0],  19: [9,10,0],  20: [10,10,0] },
     "바뿔(공/방)": { 18: [0,9,9],  19: [0,10,9],  20: [0,10,10] },
-    "바뿔(체/방)": { 18: [9,0,9],  19: [10,0,9],  20: [10,0,10] }
+    "바뿔(체/방)": { 18: [9,0,9],  19: [10,0,9],  20: [10,0,10] },
+    "회깃": { 14: [0,0,0] } // 회피 14 (체·공·방은 인챈트만)
 };
 const MY_GEM_LEVELS = [36, 38, 40, 42, 44];
 
@@ -481,9 +482,11 @@ if (myGear) {
     // 🔹 장신구 (그 레벨의 12종 × 인챈트 체/공/방)
     const accRaw = document.querySelector(".accessory-select")?.value;
     if (!accRaw) throw new Error("장신구 선택 안 됨");
-    const accLv = parseInt(accRaw);
     accCombos = [];
-    accessoryStats[accLv].forEach(accOpt => enchantStats.forEach(enchantOpt => accCombos.push({ accessoryLv: accLv, accessoryOpt: accOpt, enchantOpt })));
+    const isFeather = accRaw === "회깃"; // 회피 14 고정: 체·공·방은 인챈트만 붙음
+    const accLv = isFeather ? 14 : parseInt(accRaw);
+    if (isFeather) enchantStats.forEach(enchantOpt => accCombos.push({ accessoryLv: accLv, accessoryOpt: [0, 0, 0], enchantOpt, accName: "회깃 14" }));
+    else accessoryStats[accLv].forEach(accOpt => enchantStats.forEach(enchantOpt => accCombos.push({ accessoryLv: accLv, accessoryOpt: accOpt, enchantOpt })));
 
     // 🔹 팬던트 (기본 + 커스텀)
     const basePendant = document.querySelector(".pendant-select")?.value;
@@ -1161,7 +1164,7 @@ function runCalc(){
                 <td class="c-pen" data-label="팬던트">${c(formatPercent(b.pendantOpt) || "-")}</td>
                 <td class="c-gemlv" data-label="젬Lv">${b.gemLevel}</td>
                 <td class="c-gems" data-label="젬분배">${c(b.gemText || formatGems(b.gems))}</td>
-                <td class="c-acc" data-label="장신구">${b.accName ? `<span class="acc-name" style="font-size:.86em;opacity:.75">${b.accName}</span> ` : ""}${c(formatPercent(b.accessoryOpt) || "-")}</td>
+                <td class="c-acc" data-label="장신구">${b.accName ? `<span class="acc-name" style="font-size:.86em;opacity:.75">${b.accName === "회깃 14" ? "회깃" : b.accName}</span> ` : ""}${b.accName === "회깃 14" ? "회피14%" : c(formatPercent(b.accessoryOpt) || "-")}</td>
                 <td class="c-ench" data-label="인챈">${c(b.enchant.some(v=>v>0) ? formatPercent(b.enchant) : "-")}</td>
                 ${spiritTd}
                 <td class="vval" data-label="비벨">${b.Vval.toLocaleString()}</td>

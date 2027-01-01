@@ -39,7 +39,8 @@ const ResultEngine = (function() {
             "대뿔(방/공)": { 18: [0,6,12], 19: [0,6,13], 20: [0,6,14] },
             "바뿔(공/체)": { 18: [9,9,0],  19: [9,10,0],  20: [10,10,0] },
             "바뿔(공/방)": { 18: [0,9,9],  19: [0,10,9],  20: [0,10,10] },
-            "바뿔(체/방)": { 18: [9,0,9],  19: [10,0,9],  20: [10,0,10] }
+            "바뿔(체/방)": { 18: [9,0,9],  19: [10,0,9],  20: [10,0,10] },
+            "회깃": { 14: [0,0,0] } // 회피 14 (체·공·방은 인챈트만)
         }
     };
 
@@ -207,10 +208,13 @@ run: function() {
             pool[lvl] = { 체: parseInt(g.체)||0, 공: parseInt(g.공)||0, 방: parseInt(g.방)||0 };
         });
 
-        const realAccs = (gear.accessories || []).filter(a => a.item !== "장신구").map((a, i) => ({ ...a, uid: `acc_${i}` }));
+        // 사용할 장신구: "all" = 모든 장신구, "feather" = 회깃만
+        const accMode = getV("acc-mode");
+        const featherOnly = accMode === "feather";
+        const realAccs = (gear.accessories || []).filter(a => a.item !== "장신구" && (!featherOnly || a.item === "회깃")).map((a, i) => ({ ...a, uid: `acc_${i}` }));
         const realPens = (gear.pendants || []).filter(p => p.type !== "선택" && p.type !== "off").map((p, i) => ({ ...p, uid: `pen_${i}` }));
 
-        const virtualAccs = ["황보", "여보", "악보", "물뿔(체/공)", "물뿔(체/방)", "불뿔(공/체)", "불뿔(공/방)", "대뿔(방/체)", "대뿔(방/공)", "바뿔(공/체)", "바뿔(공/방)", "바뿔(체/방)"]
+        const virtualAccs = featherOnly ? [{ item: "회깃", value: 14, enchant: "all", uid: "v_acc_0" }] : ["황보", "여보", "악보", "물뿔(체/공)", "물뿔(체/방)", "불뿔(공/체)", "불뿔(공/방)", "대뿔(방/체)", "대뿔(방/공)", "바뿔(공/체)", "바뿔(공/방)", "바뿔(체/방)"]
             .map((name, i) => ({ item: name, value: 19, enchant: "all", uid: `v_acc_${i}` }));
 
         const vAllPens = [
@@ -587,7 +591,7 @@ run: function() {
         }
 
         // ★ 설정은 결과 유무와 관계없이 항상 저장
-        const saveData = { buffs: rawConfig, seats: seats, maxResource: maxResource, maxResType: maxResType, reserveCount: maxReserve, spiritUnlock: spiritUnlock, reserveBuffMode: reserveBuffMode, reserveTypeMode: reserveTypeMode };
+        const saveData = { buffs: rawConfig, accMode: accMode, seats: seats, maxResource: maxResource, maxResType: maxResType, reserveCount: maxReserve, spiritUnlock: spiritUnlock, reserveBuffMode: reserveBuffMode, reserveTypeMode: reserveTypeMode };
         if (bestTeam) {
             saveData.results = bestTeam;
         }
@@ -685,7 +689,7 @@ document.addEventListener("DOMContentLoaded", function() {
             const maxResTag = isMaxResult ? `최대자원${resTypeTag(maxResType)}` : "";
             const prevResTag = (res.buffPreview && res.buffPreview.isMax) ? `최대자원${resTypeTag(res.buffPreview.maxResType)}` : "";
             const accText = res.accN === "없음" ? `<span class="sub">없음</span>`
-                : `${escHtml(res.accN)} <span class="sub">${escHtml(res.accV)}%</span>${res.eN ? ` <span class="enc enc-${STAT_CLASS[res.eN] || "none"}">${escHtml(res.eN)}</span>` : ""}`;
+                : `${escHtml(res.accN)} <span class="sub">${res.accN === "회깃" ? "회피 " : ""}${escHtml(res.accV)}%</span>${res.eN ? ` <span class="enc enc-${STAT_CLASS[res.eN] || "none"}">${escHtml(res.eN)}</span>` : ""}`;
             const penText = res.penN === "없음" ? `<span class="sub">없음</span>`
                 : `${escHtml(res.penN)} <span class="sub">${escHtml(res.penDetails)}</span>`;
             const bp = res.buffPreview;
@@ -840,7 +844,7 @@ document.addEventListener("DOMContentLoaded", function() {
                 <div style="font-size:13px; line-height:1.6; margin-bottom:10px;">
                     <b style="color:#555;">[세팅 정보]</b><br>
                     ${formatSpirit()}
-                    • <b>장신구:</b> ${res.accN === "없음" ? "없음" : `${res.accN} (${res.accV}%)${res.eN ? ` /
+                    • <b>장신구:</b> ${res.accN === "없음" ? "없음" : `${res.accN} (${res.accN === "회깃" ? "회피 " : ""}${res.accV}%)${res.eN ? ` /
                       <span style="color:${getEnchantColor(res.eN)}; font-weight:bold;">
                         ${res.eN}
                       </span>` : ""}`}<br>
@@ -944,6 +948,7 @@ ${(res.fullLog || []).join('\n')}
         });
         if(saved.reserveCount !== undefined && document.getElementById("reserve-count")) document.getElementById("reserve-count").value = saved.reserveCount;
         if(saved.spiritUnlock !== undefined && document.getElementById("spirit-unlock")) document.getElementById("spirit-unlock").value = saved.spiritUnlock;
+        if(saved.accMode !== undefined && document.getElementById("acc-mode")) document.getElementById("acc-mode").value = saved.accMode;
         if(saved.maxResource !== undefined && document.getElementById("max-resource")) document.getElementById("max-resource").value = saved.maxResource;
         if(saved.maxResType !== undefined && document.getElementById("max-resource-type")) document.getElementById("max-resource-type").value = saved.maxResType;
         if(saved.reserveBuffMode !== undefined && document.getElementById("reserve-buff-mode")) document.getElementById("reserve-buff-mode").value = saved.reserveBuffMode;
@@ -952,6 +957,14 @@ ${(res.fullLog || []).join('\n')}
     }
     if(btn) {
         btn.addEventListener("click", function() {
+            // 회깃만: 장비 탭에 회깃이 없으면 (최대 자원으로 장신구를 채우는 경우 제외) 안내
+            if (document.getElementById("acc-mode").value === "feather") {
+                const mr = document.getElementById("max-resource").value, mt = document.getElementById("max-resource-type").value;
+                const filled = (mr === "result" || mr === "all") && (mt === "all" || mt.includes("acc"));
+                let owned = [];
+                try { owned = (JSON.parse(localStorage.getItem("guild_gear_data")) || {}).accessories || []; } catch (e) {}
+                if (!filled && !owned.some(a => a.item === "회깃")) { alert("장비 탭에 회깃이 없습니다. 장비 탭에서 회깃을 먼저 넣어 주세요."); return; }
+            }
             const res = ResultEngine.run();
             if(res.length > 0) {
                 render(res, document.getElementById("max-resource").value, document.getElementById("max-resource-type").value);

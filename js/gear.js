@@ -1,7 +1,8 @@
 // gear.js - 장신구, 팬던트, 젬 저장/로드 + 칸 추가/제거 지원
 
-const ACCESSORY_ITEMS = ["장신구","악보","황보","여보","물뿔(체/공)","물뿔(체/방)","불뿔(공/체)","불뿔(공/방)","대뿔(방/체)","대뿔(방/공)","바뿔(체/방)","바뿔(공/체)","바뿔(공/방)"];
+const ACCESSORY_ITEMS = ["장신구","악보","황보","여보","물뿔(체/공)","물뿔(체/방)","불뿔(공/체)","불뿔(공/방)","대뿔(방/체)","대뿔(방/공)","바뿔(체/방)","바뿔(공/체)","바뿔(공/방)","회깃"];
 const ACCESSORY_VALUES = ["스탯",18,19,20];
+const FIXED_ACCESSORY_VALUES = { "회깃": 14 }; // 수치가 하나로 고정된 장신구 (회깃 = 회피 14)
 const ACCESSORY_ENCHANTS = ["인챈트","all","체","공","방"];
 const PENDANT_TYPES = ["off","달","태양"];
 const PENDANT_OPTIONS = ["옵션","체","공","방"];
@@ -33,14 +34,26 @@ function createAccessorySlot(data=null){
   const item = document.createElement("select");
   ACCESSORY_ITEMS.forEach(v=>{ const o=document.createElement("option"); o.textContent=v; o.value=v; item.appendChild(o); });
   const value = document.createElement("select");
-  ACCESSORY_VALUES.forEach(v=>{ const o=document.createElement("option"); o.textContent=v; o.value=v; value.appendChild(o); });
+  // 고른 장신구에 맞는 수치 목록 (회깃은 14 하나뿐이라 잠금)
+  const fillValues = () => {
+    const fixed = FIXED_ACCESSORY_VALUES[item.value];
+    const prev = value.value;
+    const list = fixed ? [fixed] : ACCESSORY_VALUES;
+    value.innerHTML = "";
+    list.forEach(v=>{ const o=document.createElement("option"); o.textContent=v; o.value=v; value.appendChild(o); });
+    value.value = list.map(String).includes(prev) ? prev : list[0];
+    value.disabled = !!fixed;
+  };
+  fillValues();
   const enchant = document.createElement("select");
   ACCESSORY_ENCHANTS.forEach(v=>{ const o=document.createElement("option"); o.textContent=v; o.value=v; enchant.appendChild(o); });
   if(data){
     item.value = data.item || ACCESSORY_ITEMS[0];
-    value.value = data.value || ACCESSORY_VALUES[0];
+    fillValues();
+    if(!value.disabled) value.value = data.value || ACCESSORY_VALUES[0];
     enchant.value = data.enchant || ACCESSORY_ENCHANTS[0];
   }
+  item.addEventListener("change", fillValues); // 저장보다 먼저 실행돼야 함
   [item,value,enchant].forEach(el=>el.addEventListener("change", saveGearUI));
   slot.append(item,value,enchant);
   return slot;
