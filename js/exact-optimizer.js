@@ -19,6 +19,11 @@
  *     S(G) = x + 컬렉션 + ⌊기본 · 버프%/100⌋
  *   모든 계수가 0 이상이므로 S(G)는 G에 대해 단조 비감소 → 비벨 V = S_체·S_공·S_방 도 단조 비감소.
  *
+ * [실질 비벨 기준]
+ *   용별 값 = 배율 m · 체×공×방.  m 은 장신구(회깃의 회피)와 물약의 크리·회피로만 정해지고 젬·펜던트와는 무관하다.
+ *   → 장신구 선택지마다 붙는 양의 상수(choices[].mul, 장신구 없음 = input.noAccMul)라서 아래 정리 1·2 가 그대로 성립한다.
+ *   배율을 안 넘기면 전부 1 = 예전과 같은 비벨 기준.
+ *
  * [정리 1: 젬은 "상위 N개"만 쓰면 된다]
  *   어떤 해에서 스탯 s 젬을 세 마리가 합쳐 N개 쓴다면, 그 N개를 보유 젬 중 상위 N개로 바꾸고
  *   순위끼리 1:1 대응시키면 모든 젬 값이 같거나 커진다. 단조성 때문에 비벨도 같거나 커진다.
@@ -140,8 +145,8 @@
 
     // ---------- 용별 옵션 생성 ----------
     // ctx = (용, 타입, 장신구 선택, 팬던트) → 스탯 계산 캐시를 공유
-    const accChoices = [{ gi: -1, enc: '', pct: [0, 0, 0] }];
-    accs.forEach((a, gi) => a.choices.forEach(c => accChoices.push({ gi, enc: c.enc, pct: c.pct })));
+    const accChoices = [{ gi: -1, enc: '', pct: [0, 0, 0], mul: input.noAccMul || 1 }];
+    accs.forEach((a, gi) => a.choices.forEach(c => accChoices.push({ gi, enc: c.enc, pct: c.pct, mul: c.mul || 1 })));
     const penChoices = [{ pi: -1, pct: [0, 0, 0] }];
     pens.forEach((p, pi) => penChoices.push({ pi, pct: p.pct }));
     const dragons = input.dragons || [];
@@ -157,7 +162,7 @@
             for (let k = 0; k <= SLOTS; k++) t.push(statVal(v, s, gemStock[s].pre[k], ac.pct[s], pc.pct[s], coll));
             return t;
           });
-          for (const sh of SHAPES) cb(ctx, sh, tbl[0][sh[0]] * tbl[1][sh[1]] * tbl[2][sh[2]]);
+          for (const sh of SHAPES) cb(ctx, sh, tbl[0][sh[0]] * tbl[1][sh[1]] * tbl[2][sh[2]] * ac.mul);
         }
       });
     }
@@ -206,10 +211,11 @@
     function pairEval(a, b) {
       const sp = [0, 1, 2].map(s => getSplits(s, a.sh[s], b.sh[s], 0));
       let best = -1;
+      const ma = a.ctx.ac.mul, mb = b.ctx.ac.mul;
       const va = sp.map((list, s) => list.map(x => statOf(a.ctx, s, x.sums[0])));
       const vb = sp.map((list, s) => list.map(x => statOf(b.ctx, s, x.sums[1])));
       for (let x = 0; x < sp[0].length; x++) for (let y = 0; y < sp[1].length; y++) {
-        const pa = va[0][x] * va[1][y], pb = vb[0][x] * vb[1][y];
+        const pa = va[0][x] * va[1][y] * ma, pb = vb[0][x] * vb[1][y] * mb;
         for (let z = 0; z < sp[2].length; z++) { const t = pa * va[2][z] + pb * vb[2][z]; if (t > best) best = t; }
       }
       return best;
@@ -221,11 +227,12 @@
       const sp = [0, 1, 2].map(s => getSplits(s, trio[0].sh[s], trio[1].sh[s], trio[2].sh[s]));
       const val = sp.map((list, s) => list.map(spl => trio.map((o, i) => statOf(o.ctx, s, spl.sums[i]))));
       let best = -1, bi = null;
+      const m0 = trio[0].ctx.ac.mul, m1 = trio[1].ctx.ac.mul, m2 = trio[2].ctx.ac.mul;
       for (let x = 0; x < sp[0].length; x++) {
         const vx = val[0][x];
         for (let y = 0; y < sp[1].length; y++) {
           const vy = val[1][y];
-          const p0 = vx[0] * vy[0], p1 = vx[1] * vy[1], p2 = vx[2] * vy[2];
+          const p0 = vx[0] * vy[0] * m0, p1 = vx[1] * vy[1] * m1, p2 = vx[2] * vy[2] * m2;
           for (let z = 0; z < sp[2].length; z++) {
             const vz = val[2][z];
             const t = p0 * vz[0] + p1 * vz[1] + p2 * vz[2];
@@ -249,7 +256,7 @@
         return {
           dragonIndex: o.ctx.di, variantIndex: o.ctx.vi,
           accIndex: o.ctx.ac.gi, enc: o.ctx.ac.enc, penIndex: o.ctx.pc.pi,
-          shape: o.sh.slice(), gemLevels, stats: st, vval: st[0] * st[1] * st[2],
+          shape: o.sh.slice(), gemLevels, stats: st, vval: st[0] * st[1] * st[2], score: st[0] * st[1] * st[2] * o.ctx.ac.mul,
           seat: seatsOn ? perm[i] : -1,
         };
       });
@@ -430,7 +437,7 @@
 
     stats.ms = Date.now() - t0;
     if (!bestTeam) return { total: 0, team: [], stats };
-    if (seatsOn) bestTeam.sort((x, y) => x.seat - y.seat); else bestTeam.sort((x, y) => y.vval - x.vval);
+    if (seatsOn) bestTeam.sort((x, y) => x.seat - y.seat); else bestTeam.sort((x, y) => y.score - x.score);
     return { total: best, team: bestTeam, stats };
   }
 

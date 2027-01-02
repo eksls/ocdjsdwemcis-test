@@ -44,6 +44,22 @@ const ResultEngine = (function() {
         }
     };
 
+    // ===== 실질 비벨 =====
+    //  실질 비벨 = 체 × 공 × 방 × (1 + 크리율) ÷ (1 − 회피율) × 0.79 ÷ 1.07
+    //   · 크리율 = 기본 7% + CRI, 회피율 = 기본 5% + AVD (최대 95%), 크리 배율 2배
+    //   · 끝의 0.79 ÷ 1.07 = "회피 물약 8등급만 먹은 용"의 실질 비벨이 비벨과 같아지게 맞춘 값
+    const EBV = { baseCri: 7, baseAvd: 5, maxAvd: 95 };
+    const POTION_CA = { v8: [0, 16], v7: [0, 14], v6: [0, 12], c8: [16, 0], c7: [14, 0], c6: [12, 0] }; // [CRI, AVD]
+    const ACC_AVD = { "회깃": true }; // 장신구 수치가 그대로 회피인 것
+    function _critAvd(potion, accItem, accValue) {
+        const p = POTION_CA[potion] || POTION_CA.v8;
+        return { cri: p[0], avd: p[1] + (ACC_AVD[accItem] ? (parseInt(accValue) || 0) : 0) };
+    }
+    function _ebvMul(ca) {
+        const cri = Math.min(100, EBV.baseCri + ca.cri), avd = Math.min(EBV.maxAvd, EBV.baseAvd + ca.avd);
+        return ((100 + cri) * 79) / ((100 - avd) * 107); // 곱셈을 먼저 해야 기준 상태에서 정확히 1
+    }
+
     const _trunc = (val) => Math.trunc(val);
 
     function _calcSpiritStats(stats, types, bonus) {
@@ -76,7 +92,8 @@ const ResultEngine = (function() {
     }
 
     // vval만 반환하는 고속 탐색
-    function _findBestVval(dragon, gemPool, accs, pens, multipliers) {
+    // mulOf(장신구) 를 넘기면 실질 비벨, 안 넘기면 비벨
+    function _findBestVval(dragon, gemPool, accs, pens, multipliers, mulOf) {
         const base = DB.BASE_STATS[dragon.type]?.[dragon.dStat];
         if (!base) return 0;
         const spirit = _calcSpiritStats(dragon.spiritStats, dragon.spiritTypes, dragon.bonus);
@@ -112,6 +129,7 @@ const ResultEngine = (function() {
             const acc = accs[ai];
             const accBase = DB.ACCESSORY_STATS_DB[acc.item]?.[acc.value];
             if (!accBase) continue;
+            const mul = mulOf ? mulOf(acc) : 1;
             const eOpts = acc.enchant === "all" ? [0,1,2] : [statIdx[acc.enchant] !== undefined ? statIdx[acc.enchant] : -1];
             for (let ei = 0; ei < eOpts.length; ei++) {
                 const eIdx = eOpts[ei];
@@ -134,7 +152,7 @@ const ResultEngine = (function() {
                             hp += bh; atk += ba; def += bd;
                             hp += Math.floor(hp * pp0 / 100); atk += Math.floor(atk * pp1 / 100); def += Math.floor(def * pp2 / 100);
                             hp += 240 + buffH; atk += 60 + buffA; def += 60 + buffD;
-                            const v = hp * atk * def;
+                            const v = hp * atk * def * mul;
                             if (v > bestVval) bestVval = v;
                         }
                     }
@@ -211,11 +229,17 @@ run: function() {
         // 사용할 장신구: "all" = 모든 장신구, "feather" = 회깃만
         const accMode = getV("acc-mode");
         const featherOnly = accMode === "feather";
+        // 계산 기준: "vval" = 비벨(체×공×방), "ebv" = 실질 비벨(크리·회피 포함)
+        const scoreMode = getV("score-mode") === "ebv" ? "ebv" : "vval";
+        const potion = POTION_CA[getV("potion-ca")] ? getV("potion-ca") : "v8";
+        const useEbv = scoreMode === "ebv";
+        const mulOfAcc = useEbv ? (acc) => _ebvMul(_critAvd(potion, acc && acc.item, acc && acc.value)) : null;
         const realAccs = (gear.accessories || []).filter(a => a.item !== "장신구" && (!featherOnly || a.item === "회깃")).map((a, i) => ({ ...a, uid: `acc_${i}` }));
         const realPens = (gear.pendants || []).filter(p => p.type !== "선택" && p.type !== "off").map((p, i) => ({ ...p, uid: `pen_${i}` }));
 
         const virtualAccs = featherOnly ? [{ item: "회깃", value: 14, enchant: "all", uid: "v_acc_0" }] : ["황보", "여보", "악보", "물뿔(체/공)", "물뿔(체/방)", "불뿔(공/체)", "불뿔(공/방)", "대뿔(방/체)", "대뿔(방/공)", "바뿔(공/체)", "바뿔(공/방)", "바뿔(체/방)"]
-            .map((name, i) => ({ item: name, value: 19, enchant: "all", uid: `v_acc_${i}` }));
+            .map((name, i) => ({ item: name, value: 19, enchant: "all", uid: `v_acc_${i}` }))
+            .concat(useEbv ? [{ item: "회깃", value: 14, enchant: "all", uid: "v_acc_f" }] : []); // 실질 비벨일 땐 회깃도 후보
 
         const vAllPens = [
             { type: "태양", opt1: "체", stat1: 6, opt2: "공", stat2: 6, opt3: "방", stat3: 6 },
@@ -456,7 +480,7 @@ run: function() {
                 const encs = acc.enchant === "all" ? [0, 1, 2] : [statIdx[acc.enchant] !== undefined ? statIdx[acc.enchant] : -1];
                 accGroups.set(key, {
                     count: 0, item: acc.item, value: acc.value,
-                    choices: encs.map(e => ({ enc: e >= 0 ? ENC_NAMES[e] : "", pct: accBase.map((v, i) => v + (i === e ? 21 : 0)) }))
+                    choices: encs.map(e => ({ enc: e >= 0 ? ENC_NAMES[e] : "", pct: accBase.map((v, i) => v + (i === e ? 21 : 0)), mul: mulOfAcc ? mulOfAcc(acc) : 1 }))
                 });
             }
             // 최대 자원(가상) 장신구는 3마리 모두 같은 것을 낄 수 있게 함
@@ -482,7 +506,7 @@ run: function() {
             lv: lvl, val: DB.GEM_LEVEL_STATS[lvl][kr], count: resPool[lvl]?.[kr] || 0
         })));
 
-        const solved = ExactOptimizer.solve({ dragons: optDragons, accs: optAccs, pens: optPens, gems: optGems, maxReserve, seatsOn, seatKeys: seats.map(x => x.attr + "|" + x.type) });
+        const solved = ExactOptimizer.solve({ dragons: optDragons, accs: optAccs, pens: optPens, gems: optGems, noAccMul: mulOfAcc ? mulOfAcc(null) : 1, maxReserve, seatsOn, seatKeys: seats.map(x => x.attr + "|" + x.type) });
 
         console.group("🛡️ 길드전 최적화 v3 - 정확 최적화(분기 한정)");
         console.log(`용 후보 ${optDragons.length}마리, 옵션 ${solved.stats.options.toLocaleString()}개 중 ${solved.stats.keptOptions.toLocaleString()}개 탐색, 정확 평가 ${solved.stats.exactEvals.toLocaleString()}회, ${solved.stats.ms}ms`);
@@ -500,6 +524,7 @@ run: function() {
                 const ctx = { accPct, pendant: penG ? penG.pct : [0, 0, 0], multipliers: v.mult };
                 const res = _computeDetailedFromLevels(v.base, { h: m.gemLevels[0], a: m.gemLevels[1], d: m.gemLevels[2] }, spirit, ctx);
                 const pen = penG ? penG.pen : null;
+                const ca = _critAvd(potion, accG && accG.item, accG && accG.value);
 
                 // 미리보기(버프 참고)가 찾을 수 있도록 확정 타입/속성을 반영한 용 객체를 등록
                 const resolvedAttrKey = meta.flags.isReserve ? (krToAttrKey[v.attrKr] || "reserve")
@@ -510,6 +535,8 @@ run: function() {
 
                 return {
                     ...res,
+                    ebv: res.vval * _ebvMul(ca), ebvMul: _ebvMul(ca), scoreMode, potion,
+                    critPct: Math.min(100, EBV.baseCri + ca.cri), avdPct: Math.min(EBV.maxAvd, EBV.baseAvd + ca.avd),
                     h: m.gemLevels[0].length, a: m.gemLevels[1].length, d: m.gemLevels[2].length,
                     dN: src.name, dT: v.type, dS: src.dStat,
                     dA: attrMap[resolvedAttrKey] || "",
@@ -528,13 +555,13 @@ run: function() {
                     raw: { base: v.base, spirit, ctx }
                 };
             });
-            console.log(`%c최적 팀 총합 비벨: ${Math.floor(solved.total).toLocaleString()}`, "color: #e74c3c; font-weight: bold; font-size: 14px;");
-            bestTeam.forEach((m, i) => console.log(`  ${i+1}. ${m.dN} → ${Math.floor(m.vval).toLocaleString()}`));
+            console.log(`%c최적 팀 총합 ${useEbv ? "실질 비벨" : "비벨"}: ${Math.floor(solved.total).toLocaleString()}`, "color: #e74c3c; font-weight: bold; font-size: 14px;");
+            bestTeam.forEach((m, i) => console.log(`  ${i+1}. ${m.dN} → ${Math.floor(useEbv ? m.ebv : m.vval).toLocaleString()}`));
         }
         console.groupEnd();
 
         if (bestTeam) {
-            if (seatsOn) bestTeam.sort((a, b) => a.seat - b.seat); else bestTeam.sort((a, b) => b.vval - a.vval);
+            if (seatsOn) bestTeam.sort((a, b) => a.seat - b.seat); else bestTeam.sort((a, b) => useEbv ? b.ebv - a.ebv : b.vval - a.vval);
 
             // ★ 예비/해제 정령 버프 프리뷰 계산 (장비도 재최적화)
             const BUFF_2 = [
@@ -560,7 +587,7 @@ run: function() {
                     for (let ti = 0; ti < typesToTry.length; ti++) {
                         const tryDragon = { ...dragonObj, type: typesToTry[ti] };
                         for (let bi = 0; bi < buffSet.length; bi++) {
-                            const v = _findBestVval(tryDragon, prevPool, prevAccs, prevPens, buffSet[bi].m);
+                            const v = _findBestVval(tryDragon, prevPool, prevAccs, prevPens, buffSet[bi].m, mulOfAcc);
                             if (v > best.vval) best = {label: buffSet[bi].label, type: typesToTry[ti], vval: v};
                         }
                     }
@@ -573,7 +600,7 @@ run: function() {
                 let best0 = {type:"", vval:0};
                 for (let ti = 0; ti < typesToTry.length; ti++) {
                     const tryDragon = { ...dragonObj, type: typesToTry[ti] };
-                    const v = _findBestVval(tryDragon, prevPool, prevAccs, prevPens, [0,0,0]);
+                    const v = _findBestVval(tryDragon, prevPool, prevAccs, prevPens, [0,0,0], mulOfAcc);
                     if (v > best0.vval) best0 = {type: typesToTry[ti], vval: v};
                 }
 
@@ -591,7 +618,7 @@ run: function() {
         }
 
         // ★ 설정은 결과 유무와 관계없이 항상 저장
-        const saveData = { buffs: rawConfig, accMode: accMode, seats: seats, maxResource: maxResource, maxResType: maxResType, reserveCount: maxReserve, spiritUnlock: spiritUnlock, reserveBuffMode: reserveBuffMode, reserveTypeMode: reserveTypeMode };
+        const saveData = { scoreMode: scoreMode, potion: potion, buffs: rawConfig, accMode: accMode, seats: seats, maxResource: maxResource, maxResType: maxResType, reserveCount: maxReserve, spiritUnlock: spiritUnlock, reserveBuffMode: reserveBuffMode, reserveTypeMode: reserveTypeMode };
         if (bestTeam) {
             saveData.results = bestTeam;
         }
@@ -641,6 +668,18 @@ document.addEventListener("DOMContentLoaded", function() {
         return M ? `${res.dT}형 · 버프 ${buff} · 기준 ${(M / 1e6).toFixed(1)}M` : "";
     }
     const fmtPct = (v) => (v == null ? "-" : v.toFixed(1) + "%");
+
+    // ===== 계산 기준(비벨 / 실질 비벨)에 따른 표시 =====
+    //  예전에 저장된 결과에는 실질 비벨이 없으므로 그때는 비벨만 보여줌
+    const isEbv = (res) => res.scoreMode === "ebv" && res.ebv > 0;
+    const scoreName = (res) => isEbv(res) ? "실질 비벨" : "비벨";
+    const scoreOf = (res) => (isEbv(res) ? res.ebv : res.vval) || 0;
+    function otherScore(res) { // 큰 숫자 아래에 작게: 나머지 한쪽 값
+        if (!(res.ebv > 0)) return "";
+        const num = (v) => Math.floor(v || 0).toLocaleString();
+        return isEbv(res) ? `비벨: ${num(res.vval)}` : `실질 비벨: ${num(res.ebv)}`;
+    }
+    const caText = (res) => res.ebv > 0 ? `크리 ${res.critPct}% · 회피 ${res.avdPct}% → ×${res.ebvMul.toFixed(3)}` : "";
 
     // ===== 새 디자인(v2) 결과 카드 =====
     function renderV2(results, maxResource, maxResType) {
@@ -728,14 +767,15 @@ document.addEventListener("DOMContentLoaded", function() {
                     <div class="st st-def"><span>방어</span><b>${n(res.def)}</b></div>
                 </div>
                 <div class="rc-score">
-                    <span class="rc-score-label">최종 비벨${maxResTag ? ` <em>${maxResTag}</em>` : ""}</span>
-                    <b class="rc-vval">${n(res.vval)}</b>
+                    <span class="rc-score-label">최종 ${scoreName(res)}${maxResTag ? ` <em>${maxResTag}</em>` : ""}</span>
+                    <b class="rc-vval">${n(scoreOf(res))}</b>
+                    ${otherScore(res) ? `<span class="rc-eval">${otherScore(res)} <small>(${caText(res)})</small></span>` : ""}
                     <span class="rc-eval" title="${tarTip(res)}">TAR ${fmtPct(tarOf(res))} <small>(${tarTip(res)})</small></span>
                     <span class="rc-eval">eval: ${((res.hp || 0) + (res.atk || 0) * 4 + (res.def || 0) * 4).toLocaleString()}</span>
                 </div>
                 ${bp ? `
                 <div class="rc-preview">
-                    <span class="rc-preview-title">버프 참고${prevResTag ? ` <em>${prevResTag}</em>` : ""}</span>
+                    <span class="rc-preview-title">버프 참고${isEbv(res) ? " (실질 비벨)" : ""}${prevResTag ? ` <em>${prevResTag}</em>` : ""}</span>
                     <span>2벞 <small>${bp.best2.label}${bp.showType ? `, ${bp.best2.type}` : ""}</small> <b>${M(bp.best2.vval)}</b></span>
                     <span>1벞 <small>${bp.best1.label}${bp.showType ? `, ${bp.best1.type}` : ""}</small> <b>${M(bp.best1.vval)}</b></span>
                     <span>0벞${bp.showType ? ` <small>${bp.type0}</small>` : ""} <b>${M(bp.vval0)}</b></span>
@@ -743,7 +783,9 @@ document.addEventListener("DOMContentLoaded", function() {
             </article>`;
         });
 
-        const totalVval = results.reduce((sum, res) => sum + (res.vval || 0), 0);
+        const ebvOn = results.length > 0 && results.every(isEbv), totalName = ebvOn ? "실질 비벨" : "비벨";
+        const totalVval = results.reduce((sum, res) => sum + (ebvOn ? res.ebv : (res.vval || 0)), 0);
+        const pureTotal = results.reduce((sum, res) => sum + (res.vval || 0), 0);
         const container = document.getElementById("result-container");
         const oldTotal = document.getElementById("team-total-vval");
         if (oldTotal) oldTotal.remove();
@@ -753,8 +795,9 @@ document.addEventListener("DOMContentLoaded", function() {
         const tars = results.map(tarOf).filter(v => v != null);
         const avgTar = tars.length ? tars.reduce((a, b) => a + b, 0) / tars.length : null;
         const avgVval = results.length ? totalVval / results.length : 0;
-        totalDiv.innerHTML = `<span class="team-total-label">팀 총합 비벨</span><b class="team-total-value">${n(totalVval)}</b>`
-            + `<span class="team-total-label">평균 비벨 <b>${n(avgVval)}</b></span>`
+        totalDiv.innerHTML = `<span class="team-total-label">팀 총합 ${totalName}</span><b class="team-total-value">${n(totalVval)}</b>`
+            + `<span class="team-total-label">평균 ${totalName} <b>${n(avgVval)}</b></span>`
+            + (ebvOn ? `<span class="team-total-label">비벨 총합 <b>${n(pureTotal)}</b></span>` : "")
             + `<span class="team-total-label">팀 TAR(평균) <b>${fmtPct(avgTar)}</b> <small>(${results.map(r => fmtPct(tarOf(r))).join(" / ")})</small></span>`;
         if (container) container.appendChild(totalDiv);
     }
@@ -873,13 +916,14 @@ document.addEventListener("DOMContentLoaded", function() {
                 </div>
 
                 <div style="text-align:center; margin:10px 0; background:#f1f8ff; padding:12px; border-radius:10px; border:1px solid #d1e9ff;">
-                    <span style="font-size:11px; color:#666;">최종 비벨${maxResTag ? ` <span style="color:#c0392b;">${maxResTag}</span>` : ''} </span><br>
-                    <b style="font-size:24px; color:#2c3e50; letter-spacing:-0.5px;">${Math.floor(res.vval || 0).toLocaleString()}</b>
+                    <span style="font-size:11px; color:#666;">최종 ${scoreName(res)}${maxResTag ? ` <span style="color:#c0392b;">${maxResTag}</span>` : ''} </span><br>
+                    <b style="font-size:24px; color:#2c3e50; letter-spacing:-0.5px;">${Math.floor(scoreOf(res)).toLocaleString()}</b>
+                    ${otherScore(res) ? `<div style="font-size:11px; color:#888; margin-top:2px;">${otherScore(res)} (${caText(res)})</div>` : ""}
                     <div style="font-size:11px; color:#888; margin-top:2px;">eval: ${((res.hp || 0) + (res.atk || 0) * 4 + (res.def || 0) * 4).toLocaleString()}</div>
                 </div>
                 ${res.buffPreview ? `
                 <div style="text-align:center; font-size:10px; color:#888; line-height:1.7; background:#fef9f0; padding:8px; border-radius:8px; border:1px solid #f0e0c0; margin-bottom:8px;">
-                    <span style="color:#e67e22; font-weight:bold;">버프 참고${prevResTag ? ` <span style="font-size:9px; color:#c0392b;">${prevResTag}</span>` : ''}</span><br>
+                    <span style="color:#e67e22; font-weight:bold;">버프 참고${isEbv(res) ? " (실질 비벨)" : ""}${prevResTag ? ` <span style="font-size:9px; color:#c0392b;">${prevResTag}</span>` : ''}</span><br>
                     2벞(${res.buffPreview.best2.label}${res.buffPreview.showType ? `, ${res.buffPreview.best2.type}` : ''}): <b style="color:#555;">${Math.floor(res.buffPreview.best2.vval / 1000000)}M</b>
                     &nbsp;|&nbsp;
                     1벞(${res.buffPreview.best1.label}${res.buffPreview.showType ? `, ${res.buffPreview.best1.type}` : ''}): <b style="color:#555;">${Math.floor(res.buffPreview.best1.vval / 1000000)}M</b>
@@ -898,7 +942,8 @@ ${(res.fullLog || []).join('\n')}
             `;
         });
 
-        const totalVval = results.reduce((sum, res) => sum + (res.vval || 0), 0);
+        const ebvOn = results.length > 0 && results.every(isEbv);
+        const totalVval = results.reduce((sum, res) => sum + (ebvOn ? res.ebv : (res.vval || 0)), 0);
         
         const container = document.getElementById('result3') ? document.getElementById('result3').parentElement : document.body;
         
@@ -921,7 +966,7 @@ ${(res.fullLog || []).join('\n')}
         `;
 
         totalDiv.innerHTML = `
-            <div style="font-size: 14px; opacity: 0.9; margin-bottom: 5px;">팀 총합 비벨 </div>
+            <div style="font-size: 14px; opacity: 0.9; margin-bottom: 5px;">팀 총합 ${ebvOn ? "실질 비벨" : "비벨"} </div>
             <div style="font-size: 32px; font-weight: bold; letter-spacing: 1px;">
                 ${Math.floor(totalVval).toLocaleString()}
             </div>
@@ -948,6 +993,8 @@ ${(res.fullLog || []).join('\n')}
         });
         if(saved.reserveCount !== undefined && document.getElementById("reserve-count")) document.getElementById("reserve-count").value = saved.reserveCount;
         if(saved.spiritUnlock !== undefined && document.getElementById("spirit-unlock")) document.getElementById("spirit-unlock").value = saved.spiritUnlock;
+        if(saved.scoreMode !== undefined && document.getElementById("score-mode")) document.getElementById("score-mode").value = saved.scoreMode;
+        if(saved.potion !== undefined && document.getElementById("potion-ca")) document.getElementById("potion-ca").value = saved.potion;
         if(saved.accMode !== undefined && document.getElementById("acc-mode")) document.getElementById("acc-mode").value = saved.accMode;
         if(saved.maxResource !== undefined && document.getElementById("max-resource")) document.getElementById("max-resource").value = saved.maxResource;
         if(saved.maxResType !== undefined && document.getElementById("max-resource-type")) document.getElementById("max-resource-type").value = saved.maxResType;
